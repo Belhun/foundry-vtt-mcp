@@ -1,5 +1,6 @@
 import type { DeleteArchiveSettings } from './item-archive.js';
 import {
+  DEFAULT_DELETE_ARCHIVE_ENABLED,
   DEFAULT_DELETE_ARCHIVE_MAX_MB,
   DEFAULT_DELETE_ARCHIVE_RETENTION_DAYS,
 } from './item-archive.js';
@@ -280,7 +281,7 @@ export class ModuleSettings {
       scope: 'world',
       config: true,
       type: Boolean,
-      default: true,
+      default: DEFAULT_DELETE_ARCHIVE_ENABLED,
     });
 
     game.settings.register(this.moduleId, 'deleteArchiveRetentionDays', {
