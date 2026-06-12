@@ -1,14 +1,18 @@
+import type { DeleteArchiveSettings } from './item-archive.js';
 import { MODULE_ID } from './constants.js';
 import { FoundryDataAccess } from './data-access.js';
 import { ComfyUIManager } from './comfyui-manager.js';
+import { ModuleSettings } from './settings.js';
 
 export class QueryHandlers {
   public dataAccess: FoundryDataAccess;
   private comfyuiManager: ComfyUIManager;
+  private moduleSettings: ModuleSettings;
 
   constructor() {
     this.dataAccess = new FoundryDataAccess();
     this.comfyuiManager = new ComfyUIManager();
+    this.moduleSettings = new ModuleSettings();
   }
 
   /**
@@ -118,6 +122,16 @@ export class QueryHandlers {
     CONFIG.queries[`${modulePrefix}.createWorldItems`] = this.handleCreateWorldItems.bind(this);
     CONFIG.queries[`${modulePrefix}.listWorldItems`] = this.handleListWorldItems.bind(this);
     CONFIG.queries[`${modulePrefix}.updateWorldItems`] = this.handleUpdateWorldItems.bind(this);
+    CONFIG.queries[`${modulePrefix}.deleteWorldItems`] = this.handleDeleteWorldItems.bind(this);
+    CONFIG.queries[`${modulePrefix}.captureWorldItemSnapshots`] =
+      this.handleCaptureWorldItemSnapshots.bind(this);
+    CONFIG.queries[`${modulePrefix}.restoreWorldItemFromSnapshot`] =
+      this.handleRestoreWorldItemFromSnapshot.bind(this);
+    CONFIG.queries[`${modulePrefix}.getDeleteArchiveSettings`] =
+      this.handleGetDeleteArchiveSettings.bind(this);
+    CONFIG.queries[`${modulePrefix}.getCharacterEntity`] = this.handleGetCharacterEntity.bind(this);
+    CONFIG.queries[`${modulePrefix}.cloneCharacterItemToWorld`] =
+      this.handleCloneCharacterItemToWorld.bind(this);
 
     // Phase 7: Token manipulation queries
     CONFIG.queries[`${modulePrefix}.move-token`] = this.handleMoveToken.bind(this);
@@ -130,15 +144,20 @@ export class QueryHandlers {
       this.handleGetAvailableConditions.bind(this);
 
     // D&D 5e queries
-    CONFIG.queries[`${modulePrefix}.addSaveFeatureToActor`] = this.handleAddSaveFeatureToActor.bind(this);
+    CONFIG.queries[`${modulePrefix}.addSaveFeatureToActor`] =
+      this.handleAddSaveFeatureToActor.bind(this);
     CONFIG.queries[`${modulePrefix}.createNpcActor`] = this.handleCreateNpcActor.bind(this);
     CONFIG.queries[`${modulePrefix}.addAttackToActor`] = this.handleAddAttackToActor.bind(this);
     CONFIG.queries[`${modulePrefix}.addAuraToActor`] = this.handleAddAuraToActor.bind(this);
-    CONFIG.queries[`${modulePrefix}.addPassiveFeatureToActor`] = this.handleAddPassiveFeatureToActor.bind(this);
-    CONFIG.queries[`${modulePrefix}.addAttackWithSaveToActor`] = this.handleAddAttackWithSaveToActor.bind(this);
-    CONFIG.queries[`${modulePrefix}.setActorSpellcasting`] = this.handleSetActorSpellcasting.bind(this);
+    CONFIG.queries[`${modulePrefix}.addPassiveFeatureToActor`] =
+      this.handleAddPassiveFeatureToActor.bind(this);
+    CONFIG.queries[`${modulePrefix}.addAttackWithSaveToActor`] =
+      this.handleAddAttackWithSaveToActor.bind(this);
+    CONFIG.queries[`${modulePrefix}.setActorSpellcasting`] =
+      this.handleSetActorSpellcasting.bind(this);
     CONFIG.queries[`${modulePrefix}.addSpellsToActor`] = this.handleAddSpellsToActor.bind(this);
-    CONFIG.queries[`${modulePrefix}.addFeaturesFromCompendium`] = this.handleAddFeaturesFromCompendium.bind(this);
+    CONFIG.queries[`${modulePrefix}.addFeaturesFromCompendium`] =
+      this.handleAddFeaturesFromCompendium.bind(this);
   }
 
   /**
@@ -1543,7 +1562,9 @@ export class QueryHandlers {
 
       return await this.dataAccess.updateWorldItems({ updates: data.updates });
     } catch (error) {
-      throw new Error(`Failed to update world items: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to update world items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1566,7 +1587,115 @@ export class QueryHandlers {
         ...(data.nameFilter !== undefined ? { nameFilter: data.nameFilter } : {}),
       });
     } catch (error) {
-      throw new Error(`Failed to list world items: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to list world items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  private async handleDeleteWorldItems(data: {
+    ids?: string[];
+    folder?: string;
+    nameFilter?: string;
+  }): Promise<any> {
+    try {
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      const hasIds = Array.isArray(data?.ids) && data.ids.length > 0;
+      const hasFolder = typeof data?.folder === 'string' && data.folder.trim().length > 0;
+      if (!hasIds && !hasFolder) {
+        throw new Error('Either "ids" or "folder" is required to delete world items');
+      }
+
+      return await this.dataAccess.deleteWorldItems({
+        ...(hasIds ? { ids: data.ids } : {}),
+        ...(data.folder !== undefined ? { folder: data.folder } : {}),
+        ...(data.nameFilter !== undefined ? { nameFilter: data.nameFilter } : {}),
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to delete world items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  private async handleCaptureWorldItemSnapshots(data: {
+    ids?: string[];
+    folder?: string;
+    nameFilter?: string;
+  }): Promise<any> {
+    try {
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      const hasIds = Array.isArray(data?.ids) && data.ids.length > 0;
+      const hasFolder = typeof data?.folder === 'string' && data.folder.trim().length > 0;
+      if (!hasIds && !hasFolder) {
+        throw new Error('Either "ids" or "folder" is required to capture world item snapshots');
+      }
+
+      return await this.dataAccess.captureWorldItemSnapshots({
+        ...(hasIds ? { ids: data.ids } : {}),
+        ...(data.folder !== undefined ? { folder: data.folder } : {}),
+        ...(data.nameFilter !== undefined ? { nameFilter: data.nameFilter } : {}),
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to capture world item snapshots: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  private async handleGetDeleteArchiveSettings(): Promise<
+    DeleteArchiveSettings | { error: string; success: false }
+  > {
+    try {
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      return this.moduleSettings.getDeleteArchiveSettings();
+    } catch (error) {
+      throw new Error(
+        `Failed to get delete archive settings: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  private async handleRestoreWorldItemFromSnapshot(data: {
+    document?: Record<string, unknown>;
+    folder?: string;
+  }): Promise<any> {
+    try {
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      if (!data?.document || typeof data.document !== 'object') {
+        throw new Error('document is required');
+      }
+
+      return await this.dataAccess.restoreWorldItemFromSnapshot({
+        document: data.document,
+        ...(data.folder !== undefined ? { folder: data.folder } : {}),
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to restore world item from snapshot: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1603,6 +1732,64 @@ export class QueryHandlers {
     }
   }
 
+  private async handleGetCharacterEntity(data: {
+    characterIdentifier?: string;
+    entityIdentifier?: string;
+  }): Promise<any> {
+    try {
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      if (!data?.characterIdentifier || !data?.entityIdentifier) {
+        throw new Error('characterIdentifier and entityIdentifier are required');
+      }
+
+      return await this.dataAccess.getCharacterEntity({
+        characterIdentifier: data.characterIdentifier,
+        entityIdentifier: data.entityIdentifier,
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to get character entity: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  private async handleCloneCharacterItemToWorld(data: {
+    characterIdentifier?: string;
+    itemIdentifier?: string;
+    folder?: string;
+    name?: string;
+  }): Promise<any> {
+    try {
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      if (!data?.characterIdentifier || !data?.itemIdentifier) {
+        throw new Error('characterIdentifier and itemIdentifier are required');
+      }
+
+      return await this.dataAccess.cloneCharacterItemToWorld({
+        characterIdentifier: data.characterIdentifier,
+        itemIdentifier: data.itemIdentifier,
+        ...(data.folder !== undefined ? { folder: data.folder } : {}),
+        ...(data.name !== undefined ? { name: data.name } : {}),
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to clone character item to world: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
   // ===== D&D 5E HANDLERS =====
 
   /**
@@ -1627,7 +1814,9 @@ export class QueryHandlers {
 
       return await this.dataAccess.addSaveFeatureToActor(data);
     } catch (error) {
-      throw new Error(`Failed to add save feature to actor: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to add save feature to actor: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1671,7 +1860,9 @@ export class QueryHandlers {
 
       return await this.dataAccess.createNpcActor(data);
     } catch (error) {
-      throw new Error(`Failed to create NPC actor: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to create NPC actor: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1703,7 +1894,9 @@ export class QueryHandlers {
 
       return await this.dataAccess.addAttackToActor(data);
     } catch (error) {
-      throw new Error(`Failed to add attack to actor: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to add attack to actor: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1738,7 +1931,9 @@ export class QueryHandlers {
 
       return await this.dataAccess.addAuraToActor(data);
     } catch (error) {
-      throw new Error(`Failed to add aura to actor: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to add aura to actor: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1763,7 +1958,9 @@ export class QueryHandlers {
 
       return await this.dataAccess.addPassiveFeatureToActor(data);
     } catch (error) {
-      throw new Error(`Failed to add passive feature to actor: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to add passive feature to actor: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1780,20 +1977,22 @@ export class QueryHandlers {
       this.dataAccess.validateFoundryState();
 
       if (!data.actorIdentifier) throw new Error('actorIdentifier is required');
-      if (!data.featureName)     throw new Error('featureName is required');
-      if (!data.attackType)      throw new Error('attackType is required');
+      if (!data.featureName) throw new Error('featureName is required');
+      if (!data.attackType) throw new Error('attackType is required');
       if (!Array.isArray(data.damageParts) || data.damageParts.length === 0) {
         throw new Error('damageParts is required and must contain at least one element');
       }
       if (!data.saveAbility) throw new Error('saveAbility is required');
-      if (!data.saveDC)      throw new Error('saveDC is required');
+      if (!data.saveDC) throw new Error('saveDC is required');
       if (!Array.isArray(data.saveDamageParts) || data.saveDamageParts.length === 0) {
         throw new Error('saveDamageParts is required and must contain at least one element');
       }
 
       return await this.dataAccess.addAttackWithSaveToActor(data);
     } catch (error) {
-      throw new Error(`Failed to add attack+save to actor: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to add attack+save to actor: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1805,7 +2004,11 @@ export class QueryHandlers {
       if (!data.spellcastingClass) {
         throw new Error('spellcastingClass is required');
       }
-      if (typeof data.spellcastingLevel !== 'number' || data.spellcastingLevel < 1 || data.spellcastingLevel > 20) {
+      if (
+        typeof data.spellcastingLevel !== 'number' ||
+        data.spellcastingLevel < 1 ||
+        data.spellcastingLevel > 20
+      ) {
         throw new Error('spellcastingLevel must be a number between 1 and 20');
       }
       if (!data.effectiveAbility) {
@@ -1814,7 +2017,9 @@ export class QueryHandlers {
 
       return await this.dataAccess.setActorSpellcasting(data);
     } catch (error) {
-      throw new Error(`Failed to set actor spellcasting: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to set actor spellcasting: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1832,7 +2037,9 @@ export class QueryHandlers {
 
       return await this.dataAccess.addSpellsToActor(data);
     } catch (error) {
-      throw new Error(`Failed to add spells to actor: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to add spells to actor: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -1850,8 +2057,9 @@ export class QueryHandlers {
 
       return await this.dataAccess.addFeaturesFromCompendium(data);
     } catch (error) {
-      throw new Error(`Failed to add features from compendium: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to add features from compendium: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
-
 }

@@ -7,6 +7,9 @@ RELEASE-PROCESS.md
 node_modules/
 .pnpm-debug.log*
 
+# Local Foundry dev paths (copy from foundryconfig.json.example)
+foundryconfig.json
+
 # Environment Files
 .env
 .env.local

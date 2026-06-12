@@ -759,6 +759,43 @@ Function UpdateClaudeConfig
   config_done:
 FunctionEnd
 
+Function UpdateCursorConfig
+  DetailPrint "Configuring Cursor IDE MCP (mcp.json)..."
+
+  ${PowerShellExecWithOutput} 'Write-Host "PowerShell OK"'
+  Pop $0
+  Pop $1
+
+  IntCmp $0 0 cursor_ps_ok cursor_ps_skip cursor_ps_skip
+
+  cursor_ps_skip:
+    DetailPrint "PowerShell unavailable — skip Cursor auto-config (run configure-cursor.ps1 manually)"
+    Goto cursor_config_done
+
+  cursor_ps_ok:
+    ${PowerShellExecFile} "$INSTDIR\configure-cursor.ps1" '"-InstallDir \"$INSTDIR\""'
+    Pop $0
+    Pop $1
+
+    IntCmp $0 0 cursor_config_success cursor_config_fallback cursor_config_fallback
+
+  cursor_config_fallback:
+    DetailPrint "Direct Cursor config failed (exit $0), trying batch wrapper..."
+    nsExec::ExecToStack '"$INSTDIR\configure-cursor-wrapper.bat" "$INSTDIR"'
+    Pop $5
+    Pop $6
+    IntCmp $5 0 cursor_config_success cursor_config_warn cursor_config_warn
+
+  cursor_config_warn:
+    DetailPrint "Cursor configuration failed — see %TEMP%\foundry-mcp-cursor-config.log"
+    Goto cursor_config_done
+
+  cursor_config_success:
+    DetailPrint "Cursor IDE configured successfully"
+
+  cursor_config_done:
+FunctionEnd
+
 ;--------------------------------
 ; Installer Sections
 Section "Foundry MCP Server" SecMain
@@ -790,6 +827,8 @@ Section "Foundry MCP Server" SecMain
   ; Install PowerShell configuration script and batch wrapper
   File "configure-claude.ps1"
   File "configure-claude-wrapper.bat"
+  File "configure-cursor.ps1"
+  File "configure-cursor-wrapper.bat"
   
   ; Create uninstaller
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -841,6 +880,10 @@ Section "Foundry MCP Server" SecMain
   ; Update Claude Desktop configuration
   DetailPrint "Configuring Claude Desktop..."
   Call UpdateClaudeConfig
+
+  ; Update Cursor IDE configuration (additive — does not change Claude setup)
+  DetailPrint "Configuring Cursor IDE..."
+  Call UpdateCursorConfig
   
   ; Success message
   DetailPrint "Foundry MCP Server installation complete!"
@@ -1161,6 +1204,8 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\configure-claude.ps1"
   Delete "$INSTDIR\configure-claude-wrapper.bat"
+  Delete "$INSTDIR\configure-cursor.ps1"
+  Delete "$INSTDIR\configure-cursor-wrapper.bat"
   Delete "$INSTDIR\start-server.bat"
   Delete "$INSTDIR\test-connection.bat"
   Delete "$INSTDIR\start-comfyui.bat"

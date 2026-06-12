@@ -106,4 +106,8 @@ export class FoundryClient {
   isConnected(): boolean {
     return this.connector.isConnected();
   }
+
+  onModuleConnect(handler: () => void): void {
+    this.connector.onModuleConnect(handler);
+  }
 }

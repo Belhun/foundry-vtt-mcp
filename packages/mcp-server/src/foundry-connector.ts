@@ -27,6 +27,7 @@ export class FoundryConnector {
   private activeConnectionType: 'websocket' | 'webrtc' | null = null;
   private pendingQueries = new Map<string, PendingQuery>();
   private queryIdCounter = 0;
+  private onModuleConnectHandlers: Array<() => void> = [];
 
   constructor({ config, logger }: FoundryConnectorOptions) {
     this.config = config;
@@ -123,6 +124,7 @@ export class FoundryConnector {
         this.foundrySocket = ws;
         this.activeConnectionType = 'websocket';
         this.logger.info('Foundry module registered via WebSocket');
+        this.notifyModuleConnected();
       }
 
       ws.on('close', () => {
@@ -285,6 +287,7 @@ export class FoundryConnector {
 
       this.activeConnectionType = 'webrtc';
       this.logger.info('WebRTC connection established');
+      this.notifyModuleConnected();
 
       // Close signaling WebSocket after handshake
       setTimeout(() => {
@@ -341,6 +344,7 @@ export class FoundryConnector {
 
       this.activeConnectionType = 'webrtc';
       this.logger.info('WebRTC connection established via HTTP signaling');
+      this.notifyModuleConnected();
 
       // Send answer back via HTTP response
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -353,6 +357,25 @@ export class FoundryConnector {
           error: error instanceof Error ? error.message : 'Unknown error',
         })
       );
+    }
+  }
+
+  onModuleConnect(handler: () => void): void {
+    this.onModuleConnectHandlers.push(handler);
+    if (this.isConnected()) {
+      handler();
+    }
+  }
+
+  private notifyModuleConnected(): void {
+    for (const handler of this.onModuleConnectHandlers) {
+      try {
+        handler();
+      } catch (error) {
+        this.logger.warn('Module connect handler failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 

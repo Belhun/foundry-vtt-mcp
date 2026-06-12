@@ -1,5 +1,12 @@
+import type { DeleteArchiveSettings } from './item-archive.js';
+import {
+  DEFAULT_DELETE_ARCHIVE_MAX_MB,
+  DEFAULT_DELETE_ARCHIVE_RETENTION_DAYS,
+} from './item-archive.js';
 import { MODULE_ID, DEFAULT_CONFIG } from './constants.js';
 import type { BridgeConfig } from './socket-bridge.js';
+
+export { DEFAULT_DELETE_ARCHIVE_MAX_MB, DEFAULT_DELETE_ARCHIVE_RETENTION_DAYS };
 
 export class ModuleSettings {
   private moduleId: string = MODULE_ID;
@@ -267,6 +274,43 @@ export class ModuleSettings {
       },
     });
 
+    game.settings.register(this.moduleId, 'deleteArchiveEnabled', {
+      name: 'Archive Deleted World Items',
+      hint: 'When enabled, deleted world items are snapshotted on the MCP server before hard delete for later restore',
+      scope: 'world',
+      config: true,
+      type: Boolean,
+      default: true,
+    });
+
+    game.settings.register(this.moduleId, 'deleteArchiveRetentionDays', {
+      name: 'Delete Archive Retention (Days)',
+      hint: 'Archived item snapshots older than this are purged automatically',
+      scope: 'world',
+      config: true,
+      type: Number,
+      default: DEFAULT_DELETE_ARCHIVE_RETENTION_DAYS,
+      range: {
+        min: 1,
+        max: 365,
+        step: 1,
+      },
+    });
+
+    game.settings.register(this.moduleId, 'deleteArchiveMaxMb', {
+      name: 'Delete Archive Size Cap (MB)',
+      hint: 'Per-world archive size limit; oldest entries are purged when exceeded',
+      scope: 'world',
+      config: true,
+      type: Number,
+      default: DEFAULT_DELETE_ARCHIVE_MAX_MB,
+      range: {
+        min: 1,
+        max: 10240,
+        step: 1,
+      },
+    });
+
     // Removed 'enableWriteAuditLog' setting as it provides no rollback functionality
     // and only creates log entries without user-actionable features
 
@@ -459,6 +503,9 @@ export class ModuleSettings {
       'allowWriteOperations',
       // Safety Controls
       'maxActorsPerRequest',
+      'deleteArchiveEnabled',
+      'deleteArchiveRetentionDays',
+      'deleteArchiveMaxMb',
       // Enhanced Creature Index
       'enableEnhancedCreatureIndex',
       'autoRebuildIndex',
@@ -548,6 +595,14 @@ export class ModuleSettings {
     };
   }
 
+  getDeleteArchiveSettings(): DeleteArchiveSettings {
+    return {
+      deleteArchiveEnabled: this.getSetting('deleteArchiveEnabled'),
+      deleteArchiveRetentionDays: this.getSetting('deleteArchiveRetentionDays'),
+      deleteArchiveMaxMb: this.getSetting('deleteArchiveMaxMb'),
+    };
+  }
+
   /**
    * Check if AI model is allowed to perform write operations
    */
@@ -575,6 +630,9 @@ export class ModuleSettings {
       'allowWriteOperations',
       // Safety Controls
       'maxActorsPerRequest',
+      'deleteArchiveEnabled',
+      'deleteArchiveRetentionDays',
+      'deleteArchiveMaxMb',
       // Enhanced Creature Index
       'enableEnhancedCreatureIndex',
       'autoRebuildIndex',

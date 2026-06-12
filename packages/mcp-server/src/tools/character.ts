@@ -1,5 +1,12 @@
 import { z } from 'zod';
+import type { DeleteArchiveSettings } from '@foundry-mcp/shared';
 import { FoundryClient } from '../foundry-client.js';
+import {
+  buildArchivedEntries,
+  fetchDeleteArchiveSettings,
+  itemArchiveStore,
+  requiresBulkDeleteConfirm,
+} from '../item-archive/index.js';
 import { Logger } from '../logger.js';
 import { SystemRegistry } from '../systems/system-registry.js';
 import { detectGameSystem, getCachedSystemId, type GameSystem } from '../utils/system-detection.js';
@@ -146,15 +153,32 @@ export class CharacterTools {
           '- "create": Create world-level Items in the sidebar (not actor-attached). Good for reusable libraries. GM-only.\n' +
           '- "list": List world-level Items with optional type/folder/name filters.\n' +
           '- "update": Update existing world-level Items by ID. GM-only.\n' +
-          '- "add-to-actor": Create and attach Items directly to an existing actor. GM-only.',
+          '- "delete": Hard-delete world Items by ID or folder/name filter. When delete archive is enabled, captures full snapshots on the MCP server before removal. Folder deletes without nameFilter and more than 10 items require confirm: true. GM-only.\n' +
+          '- "list-deleted": Search MCP server item archive (deleted snapshots) by nameFilter, type, or deletedSince. GM-only.\n' +
+          '- "get-deleted": Fetch one archived item by archiveId; set includeDocument for full restore-grade snapshot. GM-only.\n' +
+          '- "restore-deleted": Restore an archived item to Foundry by archiveId or originalId (optional nameFilter, optional folder override). GM-only.\n' +
+          '- "purge-deleted": Manually purge archived items older than olderThanDays (defaults to retention setting). GM-only.\n' +
+          '- "add-to-actor": Create and attach Items directly to an existing actor. GM-only.\n' +
+          '- "clone-from-character": Clone an actor-embedded Item to a world Item with full fidelity (img, properties, activities, materials, effects). GM-only.',
         inputSchema: {
           type: 'object',
           properties: {
             action: {
               type: 'string',
-              enum: ['create', 'list', 'update', 'add-to-actor'],
+              enum: [
+                'create',
+                'list',
+                'update',
+                'delete',
+                'list-deleted',
+                'get-deleted',
+                'restore-deleted',
+                'purge-deleted',
+                'add-to-actor',
+                'clone-from-character',
+              ],
               description:
-                'Operation to perform: "create" world items, "list" world items, "update" world items by id, or "add-to-actor" to attach items to an actor.',
+                'Operation to perform: world item CRUD, delete archive (list-deleted, get-deleted, restore-deleted, purge-deleted), add-to-actor, or clone-from-character.',
             },
             items: {
               type: 'array',
@@ -167,7 +191,8 @@ export class CharacterTools {
                   name: { type: 'string', description: 'Display name of the item' },
                   type: {
                     type: 'string',
-                    description: 'Item type valid for the active system (e.g. "action", "talent", "weapon")',
+                    description:
+                      'Item type valid for the active system (e.g. "action", "talent", "weapon")',
                   },
                   img: {
                     type: 'string',
@@ -175,7 +200,8 @@ export class CharacterTools {
                   },
                   system: {
                     type: 'object',
-                    description: 'System-specific data (free-form). Passed through to Foundry\'s DataModel layer.',
+                    description:
+                      "System-specific data (free-form). Passed through to Foundry's DataModel layer.",
                     additionalProperties: true,
                   },
                 },
@@ -195,7 +221,8 @@ export class CharacterTools {
                   img: { type: 'string', description: 'New icon path' },
                   system: {
                     type: 'object',
-                    description: 'System-specific fields to update (merged into existing system data)',
+                    description:
+                      'System-specific fields to update (merged into existing system data)',
                     additionalProperties: true,
                   },
                   folder: {
@@ -209,19 +236,69 @@ export class CharacterTools {
             folder: {
               type: 'string',
               description:
-                'For "create": folder name/ID to place items in (created if absent). For "list": filter to items inside this folder.',
+                'For "create": folder name/ID to place items in (created if absent). For "list" or "delete": filter to items inside this folder. For "restore-deleted": optional folder override when restoring.',
             },
             type: {
               type: 'string',
-              description: 'For "list": filter by item type (e.g. "action", "talent"). Omit to return all types.',
+              description:
+                'For "list": filter by item type (e.g. "action", "talent"). Omit to return all types.',
             },
             nameFilter: {
               type: 'string',
-              description: 'For "list": case-insensitive substring match on item name.',
+              description:
+                'For "list": case-insensitive substring match on item name. For "delete": optional name filter when deleting by folder. For "list-deleted" and "restore-deleted": filter archived items by name.',
+            },
+            ids: {
+              type: 'array',
+              items: { type: 'string' },
+              minItems: 1,
+              description:
+                'For "delete": world Item IDs to remove. Alternatively use folder (with optional nameFilter).',
+            },
+            confirm: {
+              type: 'boolean',
+              description:
+                'For "delete": required true when deleting an entire folder (no nameFilter) with more than 10 items.',
+            },
+            archiveId: {
+              type: 'string',
+              description:
+                'For "get-deleted" and "restore-deleted": archive entry id from list-deleted or delete response.',
+            },
+            originalId: {
+              type: 'string',
+              description:
+                'For "restore-deleted": original Foundry item id when archiveId is not known.',
+            },
+            deletedSince: {
+              type: 'string',
+              description:
+                'For "list-deleted": ISO timestamp; return items deleted at or after this time.',
+            },
+            includeDocument: {
+              type: 'boolean',
+              description:
+                'For "get-deleted": include full restore-grade document in the response (default false).',
+            },
+            olderThanDays: {
+              type: 'number',
+              description:
+                'For "purge-deleted": purge archive entries older than this many days (defaults to retention setting).',
             },
             actorIdentifier: {
               type: 'string',
-              description: 'For "add-to-actor": actor name or ID to receive the items.',
+              description:
+                'For "add-to-actor" and "clone-from-character": actor name or ID (source actor for clone).',
+            },
+            itemIdentifier: {
+              type: 'string',
+              description:
+                'For "clone-from-character": item name or ID on the source actor to clone into a world Item.',
+            },
+            name: {
+              type: 'string',
+              description:
+                'For "clone-from-character": optional override name for the new world Item.',
             },
           },
           required: ['action'],
@@ -304,76 +381,50 @@ export class CharacterTools {
     this.logger.info('Getting character entity', { characterIdentifier, entityIdentifier });
 
     try {
-      // First get the character
-      const characterData = await this.foundryClient.query('foundry-mcp-bridge.getCharacterInfo', {
-        characterName: characterIdentifier,
+      const result = await this.foundryClient.query('foundry-mcp-bridge.getCharacterEntity', {
+        characterIdentifier,
+        entityIdentifier,
       });
 
-      // Try to find the entity in different collections
-      let entity = null;
-      let entityType = null;
-
-      // 1. Try to find as an item (by ID or name)
-      entity = characterData.items?.find(
-        (i: any) =>
-          i.id === entityIdentifier || i.name.toLowerCase() === entityIdentifier.toLowerCase()
-      );
-      if (entity) {
-        entityType = 'item';
-      }
-
-      // 2. Try to find as an action (by name)
-      if (!entity && characterData.actions) {
-        entity = characterData.actions.find(
-          (a: any) => a.name.toLowerCase() === entityIdentifier.toLowerCase()
-        );
-        if (entity) {
-          entityType = 'action';
-        }
-      }
-
-      // 3. Try to find as an effect (by name)
-      if (!entity && characterData.effects) {
-        entity = characterData.effects.find(
-          (e: any) => e.name.toLowerCase() === entityIdentifier.toLowerCase()
-        );
-        if (entity) {
-          entityType = 'effect';
-        }
-      }
-
-      if (!entity) {
+      if (!result?.success || !result.entity) {
         throw new Error(
-          `Entity "${entityIdentifier}" not found on character "${characterIdentifier}". Tried items, actions, and effects.`
+          `Entity "${entityIdentifier}" not found on character "${characterIdentifier}"`
         );
       }
+
+      const { entityType, entity } = result;
 
       this.logger.debug('Successfully retrieved entity', {
         entityType,
         entityName: entity.name,
       });
 
-      // Return full entity details based on type
       if (entityType === 'item') {
+        const system = entity.system || {};
         return {
           entityType: 'item',
           id: entity.id,
           name: entity.name,
           type: entity.type,
-          description: entity.system?.description?.value || entity.system?.description || '',
-          traits: entity.system?.traits?.value || [],
-          rarity: entity.system?.traits?.rarity || 'common',
-          level: entity.system?.level?.value ?? entity.system?.level,
-          actionType: entity.system?.actionType?.value,
-          actions: entity.system?.actions?.value,
-          quantity: entity.system?.quantity || 1,
-          equipped: entity.system?.equipped,
-          attunement: entity.system?.attunement,
+          description:
+            entity.description || system?.description?.value || system?.description || '',
+          traits: system?.traits?.value || [],
+          rarity: system?.traits?.rarity || 'common',
+          level: system?.level?.value ?? system?.level,
+          actionType: system?.actionType?.value,
+          actions: system?.actions?.value,
+          quantity: system?.quantity || 1,
+          equipped: system?.equipped,
+          attunement: system?.attunement,
           hasImage: !!entity.img,
-          // Include full system data for advanced use cases
-          system: entity.system,
+          img: entity.img,
+          imageUrl: entity.img,
+          system,
+          ...(entity.effects ? { effects: entity.effects } : {}),
         };
-      } else if (entityType === 'action') {
+      }
+
+      if (entityType === 'action') {
         return {
           entityType: 'action',
           name: entity.name,
@@ -384,20 +435,23 @@ export class CharacterTools {
           ready: entity.ready,
           description: entity.description || 'Action from character strikes/abilities',
         };
-      } else if (entityType === 'effect') {
+      }
+
+      if (entityType === 'effect') {
         return {
           entityType: 'effect',
           id: entity.id,
-          name: entity.name,
-          description: entity.description || entity.name,
+          name: entity.name || entity.label,
+          description: entity.description || entity.name || entity.label,
           traits: entity.traits || [],
           duration: entity.duration,
-          // Include full effect data
-          ...entity,
+          changes: entity.changes,
+          icon: entity.icon,
+          disabled: entity.disabled,
         };
       }
 
-      return entity;
+      return { entityType, ...entity };
     } catch (error) {
       this.logger.error('Failed to get character entity', error);
       throw new Error(
@@ -550,15 +604,18 @@ export class CharacterTools {
     });
 
     try {
-      const result = await this.foundryClient.query('foundry-mcp-bridge.updateWorldItems', { updates });
+      const result = await this.foundryClient.query('foundry-mcp-bridge.updateWorldItems', {
+        updates,
+      });
 
       this.logger.debug('Successfully updated world items', { count: result.updated?.length ?? 0 });
 
       return result;
-
     } catch (error) {
       this.logger.error('Failed to update world items', error);
-      throw new Error(`Failed to update world items: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to update world items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -571,7 +628,11 @@ export class CharacterTools {
 
     const { type, folder, nameFilter } = schema.parse(args);
 
-    this.logger.info('Listing world items', { type: type ?? null, folder: folder ?? null, nameFilter: nameFilter ?? null });
+    this.logger.info('Listing world items', {
+      type: type ?? null,
+      folder: folder ?? null,
+      nameFilter: nameFilter ?? null,
+    });
 
     try {
       const items = await this.foundryClient.query('foundry-mcp-bridge.listWorldItems', {
@@ -586,10 +647,11 @@ export class CharacterTools {
         items: items ?? [],
         total: items?.length ?? 0,
       };
-
     } catch (error) {
       this.logger.error('Failed to list world items', error);
-      throw new Error(`Failed to list world items: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to list world items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
@@ -626,15 +688,366 @@ export class CharacterTools {
       });
 
       return result;
-
     } catch (error) {
       this.logger.error('Failed to create world items', error);
-      throw new Error(`Failed to create world items: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(
+        `Failed to create world items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  async handleCloneCharacterItemToWorld(args: {
+    characterIdentifier: string;
+    itemIdentifier: string;
+    folder?: string;
+    name?: string;
+  }): Promise<any> {
+    const { characterIdentifier, itemIdentifier, folder, name } = args;
+
+    this.logger.info('Cloning character item to world', {
+      characterIdentifier,
+      itemIdentifier,
+      folder: folder ?? null,
+    });
+
+    try {
+      const result = await this.foundryClient.query(
+        'foundry-mcp-bridge.cloneCharacterItemToWorld',
+        {
+          characterIdentifier,
+          itemIdentifier,
+          ...(folder !== undefined ? { folder } : {}),
+          ...(name !== undefined ? { name } : {}),
+        }
+      );
+
+      this.logger.debug('Successfully cloned character item to world', {
+        createdId: result.created?.id,
+        createdName: result.created?.name,
+      });
+
+      return result;
+    } catch (error) {
+      this.logger.error('Failed to clone character item to world', error);
+      throw new Error(
+        `Failed to clone "${itemIdentifier}" from "${characterIdentifier}" to world: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  private async getDeleteArchiveSettings(): Promise<DeleteArchiveSettings> {
+    return fetchDeleteArchiveSettings(this.foundryClient);
+  }
+
+  private async getWorldId(): Promise<string> {
+    const worldData = await this.foundryClient.query('foundry-mcp-bridge.getWorldInfo');
+    if (!worldData?.id) {
+      throw new Error('Could not determine active world id from Foundry connection');
+    }
+    return worldData.id;
+  }
+
+  private async getDeletedByUserId(): Promise<string> {
+    const ping = await this.foundryClient.query('foundry-mcp-bridge.ping');
+    return ping?.userId ?? 'unknown';
+  }
+
+  private buildDeleteQueryParams(args: {
+    ids?: string[];
+    folder?: string;
+    nameFilter?: string;
+  }): Record<string, unknown> {
+    return {
+      ...(args.ids !== undefined ? { ids: args.ids } : {}),
+      ...(args.folder !== undefined ? { folder: args.folder } : {}),
+      ...(args.nameFilter !== undefined ? { nameFilter: args.nameFilter } : {}),
+    };
+  }
+
+  async handleDeleteWorldItems(args: any): Promise<any> {
+    const schema = z
+      .object({
+        ids: z.array(z.string()).optional(),
+        folder: z.string().optional(),
+        nameFilter: z.string().optional(),
+        confirm: z.boolean().optional(),
+      })
+      .refine(
+        data => (data.ids && data.ids.length > 0) || (data.folder && data.folder.trim().length > 0),
+        {
+          message: 'Either "ids" or "folder" is required for delete',
+        }
+      );
+
+    const { ids, folder, nameFilter, confirm } = schema.parse(args);
+    const deleteParams = this.buildDeleteQueryParams({
+      ...(ids !== undefined ? { ids } : {}),
+      ...(folder !== undefined ? { folder } : {}),
+      ...(nameFilter !== undefined ? { nameFilter } : {}),
+    });
+    const settings = await this.getDeleteArchiveSettings();
+
+    this.logger.info('Deleting world items', {
+      idCount: ids?.length ?? 0,
+      folder: folder ?? null,
+      nameFilter: nameFilter ?? null,
+      archiveEnabled: settings.deleteArchiveEnabled,
+    });
+
+    try {
+      const capture = await this.foundryClient.query(
+        'foundry-mcp-bridge.captureWorldItemSnapshots',
+        deleteParams
+      );
+      const snapshots = capture?.snapshots ?? [];
+
+      requiresBulkDeleteConfirm(folder, nameFilter, snapshots.length, confirm);
+
+      if (snapshots.length === 0) {
+        return {
+          deleted: [],
+          archived: [],
+          ...(capture?.notFoundIds ? { notFoundIds: capture.notFoundIds } : {}),
+        };
+      }
+
+      if (!settings.deleteArchiveEnabled) {
+        const result = await this.foundryClient.query(
+          'foundry-mcp-bridge.deleteWorldItems',
+          deleteParams
+        );
+
+        this.logger.debug('Successfully deleted world items (legacy, no archive)', {
+          count: result.deleted?.length ?? 0,
+        });
+
+        return {
+          deleted: result.deleted ?? [],
+          archived: [],
+          ...(result.failedIds ? { failedIds: result.failedIds } : {}),
+          ...(capture?.notFoundIds ? { notFoundIds: capture.notFoundIds } : {}),
+        };
+      }
+
+      const worldId = await this.getWorldId();
+      const deletedBy = await this.getDeletedByUserId();
+      const { archiveIds } = await itemArchiveStore.saveAll(
+        worldId,
+        snapshots,
+        settings,
+        deletedBy
+      );
+
+      const result = await this.foundryClient.query(
+        'foundry-mcp-bridge.deleteWorldItems',
+        deleteParams
+      );
+
+      this.logger.debug('Successfully deleted world items with archive', {
+        deletedCount: result.deleted?.length ?? 0,
+        archivedCount: archiveIds.length,
+      });
+
+      return {
+        deleted: result.deleted ?? [],
+        archived: buildArchivedEntries(archiveIds, snapshots),
+        ...(result.failedIds ? { failedIds: result.failedIds } : {}),
+        ...(capture?.notFoundIds ? { notFoundIds: capture.notFoundIds } : {}),
+      };
+    } catch (error) {
+      this.logger.error('Failed to delete world items', error);
+      throw new Error(
+        `Failed to delete world items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  async handleListDeletedWorldItems(args: any): Promise<any> {
+    const schema = z.object({
+      nameFilter: z.string().optional(),
+      type: z.string().optional(),
+      deletedSince: z.string().optional(),
+    });
+
+    const filters = schema.parse(args);
+
+    this.logger.info('Listing deleted world items from archive', filters);
+
+    try {
+      const worldId = await this.getWorldId();
+      const entries = await itemArchiveStore.list(worldId, {
+        ...(filters.nameFilter !== undefined ? { nameFilter: filters.nameFilter } : {}),
+        ...(filters.type !== undefined ? { type: filters.type } : {}),
+        ...(filters.deletedSince !== undefined ? { deletedSince: filters.deletedSince } : {}),
+      });
+
+      return {
+        entries,
+        total: entries.length,
+      };
+    } catch (error) {
+      this.logger.error('Failed to list deleted world items', error);
+      throw new Error(
+        `Failed to list deleted world items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  async handleGetDeletedWorldItem(args: any): Promise<any> {
+    const schema = z.object({
+      archiveId: z.string().min(1, 'archiveId is required for get-deleted'),
+      includeDocument: z.boolean().optional(),
+    });
+
+    const { archiveId, includeDocument } = schema.parse(args);
+
+    this.logger.info('Getting deleted world item from archive', {
+      archiveId,
+      includeDocument: !!includeDocument,
+    });
+
+    try {
+      const worldId = await this.getWorldId();
+      const result = await itemArchiveStore.get(worldId, archiveId, {
+        includeDocument: includeDocument ?? false,
+      });
+
+      if (!result) {
+        throw new Error(`Archive entry "${archiveId}" not found`);
+      }
+
+      return {
+        entry: result.entry,
+        ...(result.snapshot ? { snapshot: result.snapshot } : {}),
+      };
+    } catch (error) {
+      this.logger.error('Failed to get deleted world item', error);
+      throw new Error(
+        `Failed to get deleted world item: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  async handleRestoreDeletedWorldItem(args: any): Promise<any> {
+    const schema = z
+      .object({
+        archiveId: z.string().optional(),
+        originalId: z.string().optional(),
+        nameFilter: z.string().optional(),
+        folder: z.string().optional(),
+      })
+      .refine(
+        data =>
+          (data.archiveId && data.archiveId.trim().length > 0) ||
+          (data.originalId && data.originalId.trim().length > 0),
+        {
+          message: 'Either "archiveId" or "originalId" is required for restore-deleted',
+        }
+      );
+
+    const { archiveId, originalId, nameFilter, folder } = schema.parse(args);
+
+    this.logger.info('Restoring deleted world item from archive', {
+      archiveId: archiveId ?? null,
+      originalId: originalId ?? null,
+      folder: folder ?? null,
+    });
+
+    try {
+      const worldId = await this.getWorldId();
+      let resolvedArchiveId = archiveId;
+
+      if (!resolvedArchiveId && originalId) {
+        const matches = (
+          await itemArchiveStore.list(worldId, {
+            ...(nameFilter !== undefined ? { nameFilter } : {}),
+          })
+        ).filter(entry => entry.originalId === originalId);
+
+        if (matches.length === 0) {
+          throw new Error(`No archived item found for originalId "${originalId}"`);
+        }
+        if (matches.length > 1) {
+          throw new Error(
+            `Multiple archive entries match originalId "${originalId}"; specify archiveId or narrow with nameFilter`
+          );
+        }
+        resolvedArchiveId = matches[0]!.archiveId;
+      }
+
+      const archived = await itemArchiveStore.get(worldId, resolvedArchiveId!, {
+        includeDocument: true,
+      });
+
+      if (!archived?.snapshot?.document) {
+        throw new Error(`Archive snapshot document missing for "${resolvedArchiveId}"`);
+      }
+
+      const restoreResult = await this.foundryClient.query(
+        'foundry-mcp-bridge.restoreWorldItemFromSnapshot',
+        {
+          document: archived.snapshot.document,
+          ...(folder !== undefined ? { folder } : {}),
+        }
+      );
+
+      return {
+        ...restoreResult,
+        archiveId: archived.entry.archiveId,
+        originalId: archived.entry.originalId,
+      };
+    } catch (error) {
+      this.logger.error('Failed to restore deleted world item', error);
+      throw new Error(
+        `Failed to restore deleted world item: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  async handlePurgeDeletedWorldItems(args: any): Promise<any> {
+    const schema = z.object({
+      olderThanDays: z.number().optional(),
+    });
+
+    const { olderThanDays } = schema.parse(args);
+    const settings = await this.getDeleteArchiveSettings();
+
+    this.logger.info('Purging deleted world items from archive', {
+      olderThanDays: olderThanDays ?? null,
+    });
+
+    try {
+      const worldId = await this.getWorldId();
+      const result = await itemArchiveStore.purge(worldId, settings, {
+        ...(olderThanDays !== undefined ? { olderThanDays } : {}),
+      });
+
+      return result;
+    } catch (error) {
+      this.logger.error('Failed to purge deleted world items', error);
+      throw new Error(
+        `Failed to purge deleted world items: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
     }
   }
 
   async handleManageWorldItems(args: any): Promise<any> {
-    const { action } = z.object({ action: z.enum(['create', 'list', 'update', 'add-to-actor']) }).parse(args);
+    const { action } = z
+      .object({
+        action: z.enum([
+          'create',
+          'list',
+          'update',
+          'delete',
+          'list-deleted',
+          'get-deleted',
+          'restore-deleted',
+          'purge-deleted',
+          'add-to-actor',
+          'clone-from-character',
+        ]),
+      })
+      .parse(args);
 
     switch (action) {
       case 'create':
@@ -643,8 +1056,36 @@ export class CharacterTools {
         return this.handleListWorldItems(args);
       case 'update':
         return this.handleUpdateWorldItems(args);
+      case 'delete':
+        return this.handleDeleteWorldItems(args);
+      case 'list-deleted':
+        return this.handleListDeletedWorldItems(args);
+      case 'get-deleted':
+        return this.handleGetDeletedWorldItem(args);
+      case 'restore-deleted':
+        return this.handleRestoreDeletedWorldItem(args);
+      case 'purge-deleted':
+        return this.handlePurgeDeletedWorldItems(args);
       case 'add-to-actor':
         return this.handleAddActorItems(args);
+      case 'clone-from-character': {
+        const cloneSchema = z.object({
+          action: z.literal('clone-from-character'),
+          actorIdentifier: z
+            .string()
+            .min(1, 'actorIdentifier is required for clone-from-character'),
+          itemIdentifier: z.string().min(1, 'itemIdentifier is required for clone-from-character'),
+          folder: z.string().optional(),
+          name: z.string().optional(),
+        });
+        const cloneArgs = cloneSchema.parse(args);
+        return this.handleCloneCharacterItemToWorld({
+          characterIdentifier: cloneArgs.actorIdentifier,
+          itemIdentifier: cloneArgs.itemIdentifier,
+          ...(cloneArgs.folder !== undefined ? { folder: cloneArgs.folder } : {}),
+          ...(cloneArgs.name !== undefined ? { name: cloneArgs.name } : {}),
+        });
+      }
     }
   }
 
