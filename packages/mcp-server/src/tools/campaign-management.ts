@@ -457,9 +457,9 @@ export class CampaignManagementTools {
 }
 
 .campaign-status-toggle.skipped {
-  background: #ffc107;
-  border-color: #e0a800;
-  color: #212529;
+  background: #1a2332;
+  border-color: #1e3a5f;
+  color: #c9d1d9;
 }
 
 .campaign-part {

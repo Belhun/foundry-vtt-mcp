@@ -1466,6 +1466,14 @@ async function startBackend(): Promise<void> {
 
     let buffer = '';
 
+    socket.on('error', (err: NodeJS.ErrnoException) => {
+      // Client disconnected abruptly — normal when MCP wrappers exit
+      logger.debug('Control channel client disconnected', {
+        error: err.message,
+        code: err.code,
+      });
+    });
+
     socket.on('data', async (chunk: string) => {
       buffer += chunk;
 
@@ -1529,6 +1537,16 @@ async function startBackend(): Promise<void> {
 
                 case 'manage-world-items':
                   result = await characterTools.handleManageWorldItems(args);
+
+                  break;
+
+                case 'clone-character':
+                  result = await characterTools.handleCloneCharacter(args);
+
+                  break;
+
+                case 'update-character':
+                  result = await characterTools.handleUpdateCharacter(args);
 
                   break;
 

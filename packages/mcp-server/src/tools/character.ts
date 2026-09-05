@@ -338,6 +338,63 @@ export class CharacterTools {
           required: ['characterIdentifier'],
         },
       },
+      {
+        name: 'clone-character',
+        description:
+          'Clone an existing world actor (PC or NPC) with full stats, items, and equipment. Does not copy active combat effects by default. GM-only.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            sourceIdentifier: {
+              type: 'string',
+              description: 'Source actor name or ID to clone',
+            },
+            name: {
+              type: 'string',
+              description: 'Name for the new actor copy',
+            },
+            folder: {
+              type: 'string',
+              description: 'Optional folder for the new actor (created if absent)',
+            },
+            copyEffects: {
+              type: 'boolean',
+              description: 'Whether to copy active effects from the source (default false)',
+            },
+          },
+          required: ['sourceIdentifier', 'name'],
+        },
+      },
+      {
+        name: 'update-character',
+        description:
+          'Update narrative and identity fields on an actor: biography, appearance, personality traits, ideals, bonds, flaws, and physical details. GM-only.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            identifier: {
+              type: 'string',
+              description: 'Actor name or ID to update',
+            },
+            name: { type: 'string', description: 'New display name' },
+            biography: { type: 'string', description: 'HTML or plain biography/backstory text' },
+            appearance: { type: 'string', description: 'General appearance summary' },
+            gender: { type: 'string' },
+            faith: { type: 'string', description: 'Deity or religious tradition' },
+            age: { type: 'string' },
+            height: { type: 'string' },
+            weight: { type: 'string' },
+            eyes: { type: 'string' },
+            skin: { type: 'string' },
+            hair: { type: 'string' },
+            trait: { type: 'string', description: 'Personality trait' },
+            ideal: { type: 'string' },
+            bond: { type: 'string' },
+            flaw: { type: 'string' },
+          },
+          required: ['identifier'],
+        },
+      },
     ];
   }
 
@@ -489,6 +546,79 @@ export class CharacterTools {
       this.logger.error('Failed to list characters', error);
       throw new Error(
         `Failed to list characters: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  async handleCloneCharacter(args: any): Promise<any> {
+    const schema = z.object({
+      sourceIdentifier: z.string().min(1, 'Source identifier cannot be empty'),
+      name: z.string().min(1, 'Name cannot be empty'),
+      folder: z.string().optional(),
+      copyEffects: z.boolean().optional(),
+    });
+
+    const { sourceIdentifier, name, folder, copyEffects } = schema.parse(args);
+
+    this.logger.info('Cloning character', { sourceIdentifier, name, folder, copyEffects });
+
+    try {
+      const result = await this.foundryClient.query('foundry-mcp-bridge.cloneActorFromWorld', {
+        sourceIdentifier,
+        name,
+        ...(folder !== undefined ? { folder } : {}),
+        ...(copyEffects !== undefined ? { copyEffects } : {}),
+      });
+
+      this.logger.debug('Successfully cloned character', result);
+      return result;
+    } catch (error) {
+      this.logger.error('Failed to clone character', error);
+      throw new Error(
+        `Failed to clone "${sourceIdentifier}" as "${name}": ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  async handleUpdateCharacter(args: any): Promise<any> {
+    const schema = z.object({
+      identifier: z.string().min(1, 'Identifier cannot be empty'),
+      name: z.string().optional(),
+      biography: z.string().optional(),
+      appearance: z.string().optional(),
+      gender: z.string().optional(),
+      faith: z.string().optional(),
+      age: z.string().optional(),
+      height: z.string().optional(),
+      weight: z.string().optional(),
+      eyes: z.string().optional(),
+      skin: z.string().optional(),
+      hair: z.string().optional(),
+      trait: z.string().optional(),
+      ideal: z.string().optional(),
+      bond: z.string().optional(),
+      flaw: z.string().optional(),
+    });
+
+    const parsed = schema.parse(args);
+
+    this.logger.info('Updating character details', {
+      identifier: parsed.identifier,
+      fields: Object.keys(parsed).filter(k => k !== 'identifier'),
+    });
+
+    try {
+      const result = await this.foundryClient.query(
+        'foundry-mcp-bridge.updateCharacterDetails',
+        parsed
+      );
+
+      this.logger.debug('Successfully updated character details', result);
+      return result;
+    } catch (error) {
+      this.logger.error('Failed to update character details', error);
+      throw new Error(
+        `Failed to update character "${parsed.identifier}": ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
   }

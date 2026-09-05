@@ -182,6 +182,11 @@ export class QuestCreationTools {
               description:
                 'If provided (without pageId), creates a new page with this name instead of updating an existing one.',
             },
+            replaceContent: {
+              type: 'boolean',
+              description:
+                'When true with pageId, replaces the entire page content instead of appending. Use for in-place edits.',
+            },
           },
           required: ['journalId', 'newContent', 'updateType'],
         },
@@ -360,6 +365,7 @@ export class QuestCreationTools {
         updateType: z.enum(['progress', 'completion', 'failure', 'modification']),
         pageId: z.string().optional(),
         newPageName: z.string().optional(),
+        replaceContent: z.boolean().optional().default(false),
       });
 
       const request = requestSchema.parse(args);
@@ -424,11 +430,10 @@ export class QuestCreationTools {
       }
 
       // Format the update based on type
-      // For specific page updates, use append-style since the page may not have quest HTML structure
       let updatedContent: string;
       if (request.pageId) {
         const formattedNew = this.formatUpdateContentForFoundry(request.newContent);
-        updatedContent = currentContent + formattedNew;
+        updatedContent = request.replaceContent ? formattedNew : currentContent + formattedNew;
       } else {
         updatedContent = this.formatQuestUpdate(
           currentContent,
@@ -496,7 +501,9 @@ export class QuestCreationTools {
       return {
         success: true,
         updateType: request.updateType,
-        message: `Quest journal updated with ${request.updateType}`,
+        message: request.replaceContent
+          ? `Quest journal page replaced with ${request.updateType}`
+          : `Quest journal updated with ${request.updateType}`,
         pageId: result.pageId,
         pageName: result.pageName,
         verified: true,

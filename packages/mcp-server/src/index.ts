@@ -170,11 +170,15 @@ class BackendClient {
       child.on('exit', code => {
         this.backendProcess = null; // Clear reference when backend exits
 
-        if (code === 0) {
+        // Only exit the wrapper if the spawned backend failed to start AND we
+        // never established a control-channel connection (e.g. lock held by
+        // another running backend). If we are already connected, the failed
+        // spawn is harmless — keep serving MCP requests.
+        if (code === 0 && (!this.socket || this.socket.destroyed)) {
           this.log('startBackend(): backend exited cleanly (likely lock failure), exiting wrapper');
 
-          process.exit(0); // Exit wrapper when backend fails to acquire lock
-        } else if (code !== null) {
+          process.exit(0);
+        } else if (code !== null && code !== 0) {
           this.log('startBackend(): backend exited unexpectedly', { exitCode: code });
         }
       });
@@ -265,23 +269,14 @@ class BackendClient {
   }
 
   cleanup() {
-    this.log('cleanup(): shutting down backend');
-
-    if (this.backendProcess && !this.backendProcess.killed) {
-      try {
-        // Kill backend process - works cross-platform
-
-        this.backendProcess.kill();
-
-        this.log('cleanup(): backend process killed');
-      } catch (e) {
-        this.log('cleanup(): error killing backend', { error: (e as any)?.message });
-      }
-    }
+    this.log('cleanup(): disconnecting from backend (shared singleton left running)');
 
     if (this.socket && !this.socket.destroyed) {
       this.socket.destroy();
     }
+
+    this.socket = null;
+    this.backendProcess = null;
   }
 }
 

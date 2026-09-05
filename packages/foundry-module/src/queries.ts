@@ -132,6 +132,10 @@ export class QueryHandlers {
     CONFIG.queries[`${modulePrefix}.getCharacterEntity`] = this.handleGetCharacterEntity.bind(this);
     CONFIG.queries[`${modulePrefix}.cloneCharacterItemToWorld`] =
       this.handleCloneCharacterItemToWorld.bind(this);
+    CONFIG.queries[`${modulePrefix}.cloneActorFromWorld`] =
+      this.handleCloneActorFromWorld.bind(this);
+    CONFIG.queries[`${modulePrefix}.updateCharacterDetails`] =
+      this.handleUpdateCharacterDetails.bind(this);
 
     // Phase 7: Token manipulation queries
     CONFIG.queries[`${modulePrefix}.move-token`] = this.handleMoveToken.bind(this);
@@ -1786,6 +1790,75 @@ export class QueryHandlers {
     } catch (error) {
       throw new Error(
         `Failed to clone character item to world: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  private async handleCloneActorFromWorld(data: {
+    sourceIdentifier?: string;
+    name?: string;
+    folder?: string;
+    copyEffects?: boolean;
+  }): Promise<any> {
+    try {
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      if (!data?.sourceIdentifier || !data?.name) {
+        throw new Error('sourceIdentifier and name are required');
+      }
+
+      return await this.dataAccess.cloneActorFromWorld({
+        sourceIdentifier: data.sourceIdentifier,
+        name: data.name,
+        ...(data.folder !== undefined ? { folder: data.folder } : {}),
+        ...(data.copyEffects !== undefined ? { copyEffects: data.copyEffects } : {}),
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to clone actor: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  private async handleUpdateCharacterDetails(data: Record<string, unknown>): Promise<any> {
+    try {
+      const gmCheck = this.validateGMAccess();
+      if (!gmCheck.allowed) {
+        return { error: 'Access denied', success: false };
+      }
+
+      this.dataAccess.validateFoundryState();
+
+      if (!data?.identifier || typeof data.identifier !== 'string') {
+        throw new Error('identifier is required');
+      }
+
+      return await this.dataAccess.updateCharacterDetails({
+        identifier: data.identifier,
+        ...(typeof data.name === 'string' ? { name: data.name } : {}),
+        ...(typeof data.biography === 'string' ? { biography: data.biography } : {}),
+        ...(typeof data.appearance === 'string' ? { appearance: data.appearance } : {}),
+        ...(typeof data.gender === 'string' ? { gender: data.gender } : {}),
+        ...(typeof data.faith === 'string' ? { faith: data.faith } : {}),
+        ...(typeof data.age === 'string' ? { age: data.age } : {}),
+        ...(typeof data.height === 'string' ? { height: data.height } : {}),
+        ...(typeof data.weight === 'string' ? { weight: data.weight } : {}),
+        ...(typeof data.eyes === 'string' ? { eyes: data.eyes } : {}),
+        ...(typeof data.skin === 'string' ? { skin: data.skin } : {}),
+        ...(typeof data.hair === 'string' ? { hair: data.hair } : {}),
+        ...(typeof data.trait === 'string' ? { trait: data.trait } : {}),
+        ...(typeof data.ideal === 'string' ? { ideal: data.ideal } : {}),
+        ...(typeof data.bond === 'string' ? { bond: data.bond } : {}),
+        ...(typeof data.flaw === 'string' ? { flaw: data.flaw } : {}),
+      });
+    } catch (error) {
+      throw new Error(
+        `Failed to update character details: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
   }

@@ -4124,6 +4124,59 @@ export class FoundryDataAccess {
         throw new Error('Both packId and itemId are required');
       }
 
+      if (packId === 'world') {
+        const cloneName = customNames[0] || `${itemId} Copy`;
+        const cloneResult = await this.cloneActorFromWorld({
+          sourceIdentifier: itemId,
+          name: cloneName,
+        });
+
+        const createdActor = game.actors.get(cloneResult.created.id);
+        if (!createdActor) {
+          throw new Error(`Cloned actor "${cloneName}" was created but could not be resolved`);
+        }
+
+        const createdActors: CreatedActorInfo[] = [
+          {
+            id: createdActor.id!,
+            name: createdActor.name!,
+            originalName: cloneResult.source.name,
+            type: createdActor.type,
+            sourcePackId: 'world',
+            sourcePackLabel: 'World Actors',
+            ...(createdActor.img ? { img: createdActor.img } : {}),
+          },
+        ];
+
+        let tokensPlaced = 0;
+        const errors: string[] = [];
+
+        if (addToScene) {
+          try {
+            const sceneResult = await this.addActorsToScene({
+              actorIds: createdActors.map(a => a.id),
+              placement: placement?.type || 'grid',
+              hidden: false,
+              ...(placement?.coordinates && { coordinates: placement.coordinates }),
+            });
+            tokensPlaced = sceneResult.success ? sceneResult.tokensCreated : 0;
+          } catch (error) {
+            errors.push(
+              `Failed to add actors to scene: ${error instanceof Error ? error.message : 'Unknown error'}`
+            );
+          }
+        }
+
+        return {
+          success: true,
+          totalCreated: 1,
+          totalRequested: 1,
+          actors: createdActors,
+          tokensPlaced,
+          ...(errors.length > 0 ? { errors } : {}),
+        };
+      }
+
       // Get the pack
       const pack = game.packs.get(packId);
       if (!pack) {
@@ -4672,6 +4725,159 @@ export class FoundryDataAccess {
     created: { id: string; name: string; type: string; img?: string };
   }> {
     return cloneCharacterItemToWorldImpl(this as unknown as WorldItemCloneContext, params);
+  }
+
+  /**
+   * Clone a world actor (character or NPC) with full items and system data.
+   */
+  async cloneActorFromWorld(params: {
+    sourceIdentifier: string;
+    name: string;
+    folder?: string;
+    copyEffects?: boolean;
+  }): Promise<{
+    success: true;
+    source: { id: string; name: string };
+    created: { id: string; name: string; type: string; itemCount: number };
+  }> {
+    this.validateFoundryState();
+
+    const permissionCheck = permissionManager.checkWritePermission('createActor', {
+      quantity: 1,
+    });
+    if (!permissionCheck.allowed) {
+      throw new Error(permissionCheck.reason || 'Permission denied');
+    }
+    permissionManager.auditPermissionCheck('createActor', permissionCheck, params);
+
+    const sourceActor = this.findActorByIdentifier(params.sourceIdentifier);
+    if (!sourceActor) {
+      throw new Error(`Actor not found: "${params.sourceIdentifier}"`);
+    }
+
+    const sourceData = sourceActor.toObject() as any;
+    const actorData = {
+      name: params.name,
+      type: sourceData.type,
+      img: sourceData.img,
+      system: foundry.utils.deepClone(sourceData.system || sourceData.data || {}),
+      items: foundry.utils.deepClone(sourceData.items || []),
+      effects: params.copyEffects ? foundry.utils.deepClone(sourceData.effects || []) : [],
+      prototypeToken: foundry.utils.deepClone(sourceData.prototypeToken || {}),
+    } as any;
+
+    if (actorData.prototypeToken?.texture?.src?.startsWith('http')) {
+      actorData.prototypeToken.texture.src = null;
+    }
+
+    const folderName = params.folder || 'Foundry MCP Characters';
+    const folderId = await this.getOrCreateFolder(folderName, 'Actor');
+    if (folderId) {
+      actorData.folder = folderId;
+    }
+
+    const newActor = await Actor.create(actorData);
+    if (!newActor) {
+      throw new Error(`Failed to create actor "${params.name}"`);
+    }
+
+    this.auditLog('cloneActorFromWorld', params, 'success');
+
+    return {
+      success: true,
+      source: { id: sourceActor.id, name: sourceActor.name || '' },
+      created: {
+        id: newActor.id,
+        name: newActor.name || params.name,
+        type: newActor.type,
+        itemCount: newActor.items?.size ?? 0,
+      },
+    };
+  }
+
+  /**
+   * Update narrative and identity fields on an existing actor.
+   */
+  async updateCharacterDetails(params: {
+    identifier: string;
+    name?: string;
+    biography?: string;
+    appearance?: string;
+    gender?: string;
+    faith?: string;
+    age?: string;
+    height?: string;
+    weight?: string;
+    eyes?: string;
+    skin?: string;
+    hair?: string;
+    trait?: string;
+    ideal?: string;
+    bond?: string;
+    flaw?: string;
+  }): Promise<{ success: true; actor: { id: string; name: string }; updatedFields: string[] }> {
+    this.validateFoundryState();
+
+    const permissionCheck = permissionManager.checkWritePermission('createActor', {
+      quantity: 1,
+    });
+    if (!permissionCheck.allowed) {
+      throw new Error(permissionCheck.reason || 'Permission denied');
+    }
+    permissionManager.auditPermissionCheck('createActor', permissionCheck, params);
+
+    const actor = this.findActorByIdentifier(params.identifier);
+    if (!actor) {
+      throw new Error(`Actor not found: "${params.identifier}"`);
+    }
+
+    const updates: Record<string, unknown> = {};
+    const updatedFields: string[] = [];
+
+    if (params.name) {
+      updates.name = params.name;
+      updatedFields.push('name');
+    }
+
+    const systemId = (game.system as any).id;
+    const detailMap: Array<[keyof typeof params, string]> = [
+      ['biography', 'system.details.biography.value'],
+      ['appearance', 'system.details.appearance'],
+      ['gender', 'system.details.gender'],
+      ['faith', 'system.details.faith'],
+      ['age', 'system.details.age'],
+      ['height', 'system.details.height'],
+      ['weight', 'system.details.weight'],
+      ['eyes', 'system.details.eyes'],
+      ['skin', 'system.details.skin'],
+      ['hair', 'system.details.hair'],
+      ['trait', 'system.details.trait'],
+      ['ideal', 'system.details.ideal'],
+      ['bond', 'system.details.bond'],
+      ['flaw', 'system.details.flaw'],
+    ];
+
+    for (const [paramKey, path] of detailMap) {
+      const value = params[paramKey];
+      if (value !== undefined && value !== null && String(value).length > 0) {
+        updates[path] = value;
+        updatedFields.push(paramKey);
+      }
+    }
+
+    if (updatedFields.length === 0) {
+      throw new Error('No fields provided to update');
+    }
+
+    await actor.update(updates);
+
+    this.auditLog('updateCharacterDetails', { ...params, systemId }, 'success');
+
+    return {
+      success: true,
+      actor: { id: actor.id, name: actor.name || '' },
+      updatedFields,
+    };
   }
 
   /**
@@ -6155,7 +6361,7 @@ export class FoundryDataAccess {
         name: folderName,
         type: type,
         description: description,
-        color: type === 'Actor' ? '#4a90e2' : '#f39c12', // Blue for actors, orange for journals
+        color: type === 'Actor' ? '#0f1419' : '#1e3a5f', // Charcoal for actors, dark navy for journals
         sort: 0,
         parent: null,
         flags: {
